@@ -142,6 +142,9 @@ const url = `http://127.0.0.1:${server.address().port}/`;
 const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
 const errors = [];
 const TODAY = process.env.QA_DATE || new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+// 0時をまたぐ実行でも、検査の「今日」とページの「今日」がずれないよう、どの context も始めに決めた今日の昼で時計を止める（shared-workflows incidents/2026-12-01-qa-midnight-crossing.md）
+const unpinnedBrowser = Object.create(browser);
+{ const nc = browser.newContext.bind(browser); unpinnedBrowser.newContext = nc; browser.newContext = async (o) => { const c = await nc(o); await c.clock.setFixedTime(new Date(TODAY + "T03:00:00Z")); return c; }; }
 const dayAdd = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
 async function newPage(w = 390, h = 844) {
   const c = await browser.newContext({ viewport: { width: w, height: h } });
@@ -362,11 +365,11 @@ await p.close();
 // 深さの部品（shared-workflows template/qa/depth-check.mjs）
 { const e = await checkDepth(readFileSync(path.join(root, "depth.js"), "utf8")); check("depth.js（自信をかける・復習）の動き", e.length === 0, e.join(" / ")); }
 // game-core（はじめての案内・感想・？遊び方・不具合の帯）
-try { await checkCore({ browser, url, check }); } catch (e) { check("game-core の検査が最後まで動く", false, e.message.split("\n")[0]); }
+try { await checkCore({ browser: unpinnedBrowser, url, check }); } catch (e) { check("game-core の検査が最後まで動く", false, e.message.split("\n")[0]); }
 // 引き継ぎコード（shared-workflows template/qa/transfer-check.mjs）
 try {
   const sample = { "kms-v1": JSON.stringify({ v: 1, tut: true, days: { "2026-11-27": { m: [0, 1, 0, 0, 2], k: ["W", "W", "W", "M", "W"], d: [-120, -240, -85, -43, -300] } }, hdays: {}, adays: {}, dex: { f01: 1, f08: 2, t07: 1 }, runs: {}, kofi: {}, ach: {}, ebest: 7, n: 12, log: [["W", -120], ["M", -43]], t: 1 }), "kms-fs": "3", "kms-depth": JSON.stringify({ v: 1, rv: { "W|f08|22": { s: 0, due: "2026-11-28", t: 5 } } }) };
-  await checkTransfer({ browser, url, game: "kimeta-shunkan", sample, check, open: async (pg) => { await firstClose(pg); } });
+  await checkTransfer({ browser: unpinnedBrowser, url, game: "kimeta-shunkan", sample, check, open: async (pg) => { await firstClose(pg); } });
 } catch (e) { check("引き継ぎの検査が最後まで動く", false, e.message.split("\n")[0]); }
 await browser.close();
 server.close();
