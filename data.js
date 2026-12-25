@@ -64,14 +64,42 @@
   // part:rng:begin（shared-workflows の template/parts/data/rng.js の写し。ここでは直さない。node scripts/sync-template.mjs で写す）
   function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
   // part:rng:end
+  // part:wrongByRank:begin（shared-workflows の template/parts/data/wrongByRank.js の写し。ここでは直さない。node scripts/sync-template.mjs で写す）
+  function wrongByRank(R, ans, pool, n) { const u = [...new Set(pool)].filter((v) => v !== ans), lo = u.filter((v) => v < ans), hi = u.filter((v) => v > ans); if (lo.length + hi.length < n) return pickN(R, u, n); const a = Math.max(0, n - hi.length), b = Math.min(n, lo.length), r = a + Math.floor(R() * (b - a + 1)); return [...pickN(R, lo, r), ...pickN(R, hi, n - r)]; }
+  // part:wrongByRank:end
 
   // tag ＝ "W|f03|17"（種類 W・M｜問いの id｜点の始まりの目盛り 0〜59）。この文字だけで同じ1回を作り直せる
-  const TAG = /^([WM])\|([a-z]\d\d)\|(\d{1,2})$/;
-  function ok(tag) { const m = TAG.exec(String(tag)); return !!m && !!QBY[m[2]] && +m[3] < TICKS && String(+m[3]) === m[3]; }
+  // 計算（t）・差（b）の問いは、終わりに「|2」を付けた tag（W|t07|12|2）だけ、正解が小さい方・真ん中・大きい方のどこにも来る選び肢を作る（NUM_SINCE から）。
+  // 付けない tag は今までの選び肢のまま（過去の日・保存済みの記録・復習の鍵を変えない）。論文の問い（f）は、下の ALTF にある数の問いだけ付ける
+  const TAG = /^([WM])\|([a-z]\d\d)\|(\d{1,2})(\|2)?$/;
+  // 論文の問いのうち、選び肢が数だけで、正解が「1/10倍・10倍」の間の真ん中に固定されていたもの（f01・f02・f04・f06・f07・f08・f19）。
+  // 数の問いと同じく、正解より小さい・大きい考えちがい（桁・単位の取りちがい）を上下ともに2つずつ用意し、そこから選ぶ。f03 など数でない問い・f05（正解がいちばん小さい）は変えない
+  const ALTF = {
+    f01: { ans: 2.56, fmt: (v) => `${v}秒`, lo: [1, 0.256], hi: [25.6, 60, 256] },
+    f02: { ans: 43, fmt: (v) => `約${v}ミリ秒`, lo: [17, 4], hi: [430, 1000, 4300] },
+    f04: { ans: 200, fmt: (v) => `約${v}ミリ秒前`, lo: [20, 2], hi: [2000, 20000] },
+    f06: { ans: 350, fmt: (v) => `約${v}ミリ秒前`, lo: [35, 3.5], hi: [3500, 35000] },
+    f07: { ans: 800, fmt: (v) => `約${v}ミリ秒前`, lo: [80, 8], hi: [8000, 80000] },
+    f08: { ans: 40, fmt: (v) => `${v}回`, lo: [5, 4], hi: [400, 1000] },
+    f19: { ans: 550, fmt: (v) => `約${v}ミリ秒前`, lo: [55, 5.5], hi: [5500, 55000] },
+  };
+  const NUM_SINCE = "2026-12-26", numQ = (qid) => QBY[qid].g !== "f" || !!ALTF[qid];
+  function ok(tag) { const m = TAG.exec(String(tag)); return !!m && !!QBY[m[2]] && +m[3] < TICKS && String(+m[3]) === m[3] && (!m[4] || numQ(m[2])); }
+  // 数の問いの選び肢（正解 + 考えちがい2つ）。考えちがいの典型：1周を1秒・60秒と思う／60で割り忘れ／桁を1/10倍・10倍／（差の問いは）符号。正解との大小で上下の個数をでたらめに決める
+  function numOpts(q, R) {
+    const F = ALTF[q.id];
+    if (F) return [F.fmt(F.ans), ...wrongByRank(R, F.ans, [...F.lo, ...F.hi], 2).map(F.fmt)];
+    const n = +q.id.slice(1), A = msOf(n), u = Math.round((n * 1000) / TICKS), t = q.g === "t";
+    const sg = (v) => (v < 0 ? "−" : "＋") + Math.abs(v) + "ミリ秒" + (v < 0 ? "（押す前）" : "（押したあと）");
+    const ans = t ? A : -A, txt = (v) => (t ? `約${v}ミリ秒` : sg(v));
+    const cand = t ? [u, n * 1000, n * 2560, Math.round(A / 10), A * 10] : [A, -u, u, -n * 2560, -Math.round(A / 10), -A * 10];
+    const w = wrongByRank(R, ans, cand.filter((v) => v !== 0), 2);
+    return [txt(ans), ...w.map(txt)];
+  }
   function make(tag) {
     if (!ok(tag)) return null;
-    const [, k, qid, st] = TAG.exec(tag), q = QBY[qid], R = rng(seedOf("t:" + tag));
-    const opts = shuffle(R, q.opts), coast = ri(R, COAST[0], COAST[1]); // 選び肢の並びと、押したあと回る長さ（同じ tag なら同じ）
+    const [, k, qid, st, v2] = TAG.exec(tag), q = QBY[qid], R = rng(seedOf("t:" + tag));
+    const opts = shuffle(R, v2 ? numOpts(q, R) : q.opts), coast = ri(R, COAST[0], COAST[1]); // 選び肢の並びと、押したあと回る長さ（同じ tag なら同じ）
     return { tag, kind: k, K: KIND[k], start: +st, qid, q: q.q, opts, ans: q.ans, look: q.look, why: q.why, src: q.src, g: q.g, coast, name: KIND[k].name };
   }
   // 点の位置（目盛り。0〜60 未満）：回し始めて t ミリ秒
@@ -86,14 +114,15 @@
   // 今日の5回（W・W・W・M・W。4回目は「押した瞬間」のくらべの回）。問いは 論文・論文・計算・計算（差）・論文 の順で、重ねない。だれでも同じ
   const DKINDS = ["W", "W", "W", "M", "W"], DGRPS = ["f", "f", "t", "b", "f"], HGRPS = ["f", "t", "f", "b", "f"];
   const pickQ = (R, grps, used, date) => grps.map((g) => { const c = IDS.filter((x) => QBY[x].g === g && !used.has(x) && !(QBY[x].since > date)); const q = c[ri(R, 0, c.length - 1)]; used.add(q); return q; });
+  const sfx = (qid, date) => (numQ(qid) && date >= NUM_SINCE ? "|2" : ""); // 日付の種で決まる今日の5回・上級は NUM_SINCE から
   function dailyTags(date) {
     const R = rng(seedOf("day:" + date)), qs = pickQ(R, DGRPS, new Set(), date);
-    return DKINDS.map((k, i) => `${k}|${qs[i]}|${ri(R, 0, TICKS - 1)}`);
+    return DKINDS.map((k, i) => `${k}|${qs[i]}|${ri(R, 0, TICKS - 1)}${sfx(qs[i], date)}`);
   }
   // 上級：目盛りだけの文字盤で W を5回。今日の5回と問いを重ねない
   function hardTags(date) {
     const used = new Set(dailyTags(date).map((t) => t.split("|")[1])), R = rng(seedOf("hard:" + date)), qs = pickQ(R, HGRPS, used, date);
-    return qs.map((q) => `W|${q}|${ri(R, 0, TICKS - 1)}`);
+    return qs.map((q) => `W|${q}|${ri(R, 0, TICKS - 1)}${sfx(q, date)}`);
   }
   // 種から n 回分（練習・とことん）。問いは全部出し切るまで重ねない（seen に入れた問いは使わない）。kinds は "W"・"M"・"X"（まぜる。W を多めに）
   function randomTags(seed, n, kinds, seen) {
@@ -103,7 +132,7 @@
       if (!pool.length) { seen.clear(); pool = shuffle(R, IDS); }
       const q = pool.shift(); seen.add(q);
       const k = kinds === "X" ? (ri(R, 0, 3) === 0 ? "M" : "W") : kinds;
-      out.push(`${k}|${q}|${ri(R, 0, TICKS - 1)}`);
+      out.push(`${k}|${q}|${ri(R, 0, TICKS - 1)}${numQ(q) ? "|2" : ""}`); // 練習・とことんは日付で決まらないので、いつも新しい形
     }
     return out;
   }
