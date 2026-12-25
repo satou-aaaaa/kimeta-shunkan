@@ -69,8 +69,40 @@ check("作れない tag を弾く（00・余分な文字・知らない問い・
   }
   check("今日の5回：W・W・W・M・W、問いは 論文・論文・計算・差・論文 で重ねない。上級：W を5回・今日と問いを重ねない（3年分）", bad.length === 0, bad.slice(0, 5).join(" ")); }
 // 公開したあとは過去の日の5回が変わらない（F7）。変えるときは作り直して理由を PR に書く
-const PINS = "2026-11-27=W|f08|22,W|f19|49,W|t07|12,M|b08|29,W|f15|45;W|f18|5,W|t23|43,W|f05|23,W|b20|14,W|f04|31\n2026-12-25=W|f06|39,W|f09|54,W|t27|9,M|b05|29,W|f08|51;W|f13|0,W|t10|45,W|f03|1,W|b09|0,W|f02|56\n2027-06-01=W|f03|20,W|f16|36,W|t15|41,M|b15|44,W|f05|36;W|f08|43,W|t21|45,W|f07|6,W|b13|13,W|f17|38";
+const PINS = "2026-11-27=W|f08|22,W|f19|49,W|t07|12,M|b08|29,W|f15|45;W|f18|5,W|t23|43,W|f05|23,W|b20|14,W|f04|31\n2026-12-25=W|f06|39,W|f09|54,W|t27|9,M|b05|29,W|f08|51;W|f13|0,W|t10|45,W|f03|1,W|b09|0,W|f02|56\n2026-12-26=W|f12|7,W|f13|2,W|t12|5|2,M|b05|39|2,W|f11|38;W|f04|17|2,W|t18|32|2,W|f07|4|2,W|b09|58|2,W|f09|9\n2027-06-01=W|f03|20,W|f16|36,W|t15|41|2,M|b15|44|2,W|f05|36;W|f08|43|2,W|t21|45|2,W|f07|6|2,W|b13|13|2,W|f17|38";
+// 2026-12-26 以降の「|2」付きの日は、「|2」を外すと、足す前の問い・始まりの位置と同じ（足す前に作った値。選ぶ問い・乱数を変えていない）
+const PINS_BEFORE = { "2026-12-26": "W|f12|7,W|f13|2,W|t12|5,M|b05|39,W|f11|38;W|f04|17,W|t18|32,W|f07|4,W|b09|58,W|f09|9", "2027-06-01": "W|f03|20,W|f16|36,W|t15|41,M|b15|44,W|f05|36;W|f08|43,W|t21|45,W|f07|6,W|b13|13,W|f17|38" };
+check("「|2」付きの日も、「|2」を外すと足す前と同じ問い・始まり（選び方を変えていない）", Object.entries(PINS_BEFORE).every(([d, v]) => (() => { const cut = (a) => a.map((t) => t.split("|").slice(0, 3).join("|")).join(","); return cut(G.dailyTags(d)) + ";" + cut(G.hardTags(d)); })() === v));
 check("過去の日の5回と上級が変わらない（PINS。game-dev.md F7）", PINS.split("\n").every((l) => { const [d, v] = l.split("="); return G.dailyTags(d).join(",") + ";" + G.hardTags(d).join(",") === v; }));
+// 数の問い（計算 t・差 b）の選び肢：正解が大きさの真ん中に固定されていた（2026-12-22 台帳。真ん中を選ぶだけで 59/66 当たった）。
+// 2026-12-26 以降の日と練習は、tag の終わりに「|2」を付けた形で、考えちがいの典型（1周1秒・1周60秒・60で割り忘れ・桁の1/10倍と10倍・符号）から上下の個数をでたらめに選ぶ。
+// 付けない tag（過去の日・保存済みの記録・復習の鍵）は今までと同じ選び肢のまま
+const NUM_SINCE = "2026-12-26", numOf = (s) => (s[0] === "−" ? -1 : 1) * +s.match(/\d+/)[0];
+{ const OLD = { "W|t07|12": ["約7000ミリ秒", "約299ミリ秒", "約117ミリ秒"], "M|b08|29": ["＋341ミリ秒（押したあと）", "−341ミリ秒（押す前）", "−133ミリ秒（押す前）"], "W|t01|0": ["約17ミリ秒", "約1000ミリ秒", "約43ミリ秒"], "W|b25|59": ["−1067ミリ秒（押す前）", "−417ミリ秒（押す前）", "＋1067ミリ秒（押したあと）"] };
+  check("付けない tag（過去の日・保存済みの記録）の選び肢は今までと同じ", Object.entries(OLD).every(([t, o]) => G.ok(t) && JSON.stringify(G.make(t).opts) === JSON.stringify(o)));
+  const bad = [], at = [0, 0, 0]; let tot = 0;
+  const FQ = { f01: [2.56, "秒", [1, 0.256, 25.6, 60, 256]], f02: [43, "ミリ秒", [17, 4, 430, 1000, 4300]], f04: [200, "ミリ秒前", [20, 2, 2000, 20000]], f06: [350, "ミリ秒前", [35, 3.5, 3500, 35000]], f07: [800, "ミリ秒前", [80, 8, 8000, 80000]], f08: [40, "回", [5, 4, 400, 1000]], f19: [550, "ミリ秒前", [55, 5.5, 5500, 55000]] }; // 論文の数の問い（別に書いた表）
+  const fnum = (s) => +s.match(/\d+(\.\d+)?/)[0];
+  for (const q of G.Q.filter((x) => x.g !== "f" || FQ[x.id])) for (const k of ["W", "M"]) for (let st = 0; st < 60; st++) {
+    const t = `${k}|${q.id}|${st}|2`, P = G.make(t), n = +q.id.slice(1), A = Math.round(n * 2560 / 60), u = Math.round(n * 1000 / 60);
+    if (!G.ok(t) || !P || P.tag !== t || P.qid !== q.id || P.start !== st || P.ans !== q.ans || P.opts.length !== 3 || new Set(P.opts).size !== 3 || !P.opts.includes(P.ans) || JSON.stringify(G.make(t)) !== JSON.stringify(P)) { bad.push(t + ":形"); continue; }
+    // 考えちがいの典型だけ（新しい事実を足さない）：正解の1/10・10倍、1周を1秒・60秒・60で割り忘れ、符号
+    if (q.g === "f") { const [fa, fu, fw] = FQ[q.id]; for (const o of P.opts) { if (!o.endsWith(fu) || !(fnum(o) === fa ? o === P.ans : fw.includes(fnum(o)))) bad.push(t + ":" + o); } const fv = P.opts.map(fnum); at[fv.filter((x) => x < fa).length]++; tot++; continue; }
+    const okv = q.g === "t" ? [u, n * 1000, n * 2560, Math.round(A / 10), A * 10] : [A, u, n * 2560, Math.round(A / 10), A * 10];
+    for (const o of P.opts.filter((x) => x !== P.ans)) { if (!okv.includes(Math.abs(numOf(o))) || (q.g === "b" && !/ミリ秒（押(す前|したあと)）$/.test(o)) || (q.g === "t" && !/^約\d+ミリ秒$/.test(o))) bad.push(t + ":" + o); }
+    const v = P.opts.map(numOf), a = numOf(P.ans); at[v.filter((x) => x < a).length]++; tot++;
+  }
+  check(`数の問いの正解が、小さい方・真ん中・大きい方にほぼ同じ割合で来る（${tot}通り。小さい${at[0]}・真ん中${at[1]}・大きい${at[2]}。でたらめなら1/3ずつ）`, bad.length === 0 && at.every((c) => c / tot > 0.25 && c / tot < 0.42), bad.slice(0, 4).join(" "));
+  // 日付で切り替える（過去の日は変えない）：since より前は「|2」なし、since 以降は計算・差の問いだけ「|2」あり（数でない論文の問いには付けない）
+  const dbad = []; let d = "2026-11-27";
+  for (let i = 0; i < 1100; i++) {
+    for (const t of [...G.dailyTags(d), ...G.hardTags(d)]) { const q = G.QBY[t.split("|")[1]], has = t.split("|").length === 4; if (has !== (d >= NUM_SINCE && (q.g !== "f" || !!FQ[q.id])) || !G.ok(t)) dbad.push(d + ":" + t); }
+    d = new Date(Date.parse(d) + 864e5).toISOString().slice(0, 10);
+  }
+  check("今日の5回・上級：2026-12-26 より前は今まで通り、以降の計算・差の問いは「|2」付き（3年分）", dbad.length === 0, dbad.slice(0, 4).join(" "));
+  const rt = G.randomTags("qa-num", 200, "X", new Set());
+  check("練習・とことんの計算・差の問いは「|2」付き（数でない論文の問いには付けない）", rt.every((t) => G.ok(t) && (t.split("|").length === 4) === (G.QBY[t.split("|")[1]].g !== "f" || !!FQ[t.split("|")[1]])));
+}
 // 問いを足しても過去の日が変わらない：使い始める日（since）を書いた問いを足した data.js を作り、PINS の日は同じ・since からは選ばれることを見る
 { const src = readFileSync(path.join(root, "data.js"), "utf8"), row = '    ["f99", "足した問い", ["あ", "い", "う"], "見る", "わけ", L, "2030-01-01"],\n';
   const add = src.replace(/(\n  \];\n  const msOf)/, "\n" + row.trimEnd() + "$1"), mod = { exports: {} };
